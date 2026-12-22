@@ -151,6 +151,16 @@ En modo LAN apunta la URL de **Red local**: es la que usarán tus otras aplicaci
 
 ---
 
+## 📦 Versión portable para Windows (.exe, solo CPU)
+
+Descarga `TranslateHub-vX.Y.Z-ONLY-CPU.zip` de **Releases**, descomprímelo **entero** y abre `TranslateHub.exe`. No hay que instalar Python. `_internal/` debe quedarse junto al `.exe`; `.env`, `model_info.json` y `models/` son editables. Para actualizar, copia esos tres a la versión nueva.
+
+Si algo falla, la ventana queda abierta y el detalle se guarda en `translator.log`.
+
+**Publicar:** el trabajo se prueba en `dev`; al llegar a `master` se prueba, compila y publica un release si la versión de `pyproject.toml` es nueva. Para compilar a mano en Windows: `pip install -r r-build.txt` y `python build.py`.
+
+---
+
 ## ⚙️ Configuración (variables de entorno)
 
 Todas son opcionales. Se leen al arrancar.

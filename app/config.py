@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Self
@@ -11,7 +12,18 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from app.core.exceptions import CatalogError
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+FROZEN = bool(getattr(sys, "frozen", False))  # True dentro del .exe
+# En el .exe, lo editable (.env, model_info.json, models/, log) vive junto al ejecutable,
+# no dentro de _internal.
+PROJECT_ROOT = (
+    Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent.parent
+)
+
+
+def download_hint(model_id: str) -> str:
+    if FROZEN:
+        return f"Descarga '{model_id}' desde el Model Manager."
+    return f"Descárgalo con: python -m app.core.model_manager download {model_id}"
 
 
 # ---------------------------------------------------------------------------

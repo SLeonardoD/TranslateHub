@@ -24,3 +24,6 @@ Thumbs.db
 # Log de la API
 *.log
 *.log.*
+build/
+dist/
+*.spec

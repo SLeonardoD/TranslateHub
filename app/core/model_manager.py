@@ -24,7 +24,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.config import MODELS_BASE_DIR, TIER_PREFERENCE, load_catalog, settings
+from app.config import (
+    MODELS_BASE_DIR,
+    TIER_PREFERENCE,
+    download_hint,
+    load_catalog,
+    settings,
+)
 from app.core.concurrency import check_cancelled
 from app.core.exceptions import (
     CatalogError,
@@ -200,8 +206,7 @@ class ModelManager:
         if not candidates:
             suggestion = self._by_preference(defined)[0]
             raise ModelNotAvailableError(
-                f"Ningún modelo local cubre {what}. Descarga uno con el CLI: "
-                f"python -m app.core.model_manager download {suggestion}"
+                f"Ningún modelo local cubre {what}. {download_hint(suggestion)}"
             )
         return candidates[0]
 
@@ -277,7 +282,7 @@ class ModelManager:
             from huggingface_hub import HfApi, snapshot_download
         except ImportError as exc:
             raise ModelLoadError(
-                "Falta 'huggingface_hub': pip install -r requirements.txt"
+                "Falta 'huggingface_hub': pip install -r r.txt"
             ) from exc
 
         if local_path.exists() and not marker.exists():
@@ -388,7 +393,7 @@ class ModelManager:
         if not self.is_model_downloaded(model_id):
             raise ModelNotAvailableError(
                 f"'{model_id}' no está descargado (o la descarga quedó incompleta). "
-                f"Usa el CLI: python -m app.core.model_manager download {model_id}"
+                f"{download_hint(model_id)}"
             )
 
         while len(self._loaded) >= self._max_loaded:

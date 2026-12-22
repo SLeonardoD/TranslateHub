@@ -136,7 +136,8 @@ def access_lines(host: str, port: int, lan: list[tuple[str, str]] | None = None)
     if lowered in ("localhost", "::1") or host.startswith("127."):
         return [
             f"   📍 Localhost:  http://127.0.0.1:{port}",
-            "   🔒 Modo local: solo este equipo. Para abrirlo a la red: python run.py --lan",
+            "   🔒 Modo local: solo este equipo. Para abrirlo a la red: "
+            + ("TRANSLATOR_HOST=lan en el .env" if config.FROZEN else "python run.py --lan"),
         ]
     if host in ("0.0.0.0", "::"):
         lines = [f"   📍 Localhost:  http://127.0.0.1:{port}"]

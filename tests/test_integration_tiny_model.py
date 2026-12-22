@@ -45,6 +45,7 @@ def tiny_models_dir(tmp_path_factory):
             model_type="unigram",
             hard_vocab_limit=False,
         )
+        (model_dir / "source.model").rename(model_dir / "source.spm")
         (model_dir / "target.spm").write_bytes((model_dir / "source.spm").read_bytes())
         sp = spm.SentencePieceProcessor(model_file=str(model_dir / "source.spm"))
         vocab = {sp.id_to_piece(i): i for i in range(sp.get_piece_size())}

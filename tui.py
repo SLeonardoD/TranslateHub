@@ -15,6 +15,7 @@ from textual.widgets import DataTable, Footer, OptionList, Static
 
 from app.core.exceptions import CatalogError
 from app.core.model_manager import ModelManager
+from app.crash import write_log
 
 AUTO_SECONDS = 10
 
@@ -85,6 +86,7 @@ class ModelsScreen(Screen):
             self.manager = ModelManager()
         except CatalogError as exc:
             self.manager = None
+            write_log(f"Model Manager: {exc}")
             self.say(str(exc))
             return
         self.query_one(DataTable).add_columns("Modelo", "Tier", "Estado", "API", "Tamaño")
@@ -123,6 +125,7 @@ class ModelsScreen(Screen):
             try:
                 self.manager.set_enabled(mid, mid in self.manager.disabled_ids())
             except OSError as exc:
+                write_log(f"No se pudo guardar el estado de '{mid}': {exc}")
                 self.say(f"No se pudo guardar: {exc}")
             self.refresh_table()
 
@@ -138,6 +141,7 @@ class ModelsScreen(Screen):
             self.manager.delete_model(mid)
             self.say(f"'{mid}' eliminado.")
         except OSError as exc:
+            write_log(f"No se pudo eliminar '{mid}': {exc}")
             self.say(f"No se pudo eliminar (¿está en uso por la API?): {exc}")
         self.refresh_table()
 
@@ -161,11 +165,18 @@ class ModelsScreen(Screen):
         }
         frozen = getattr(sys, "frozen", False)  # .exe: se relanza a sí mismo
         command = [sys.executable] + ([] if frozen else [os.path.abspath(__file__)])
-        result = subprocess.run(
-            [*command, "--download", mid],
-            env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
-        )
-        lines = (result.stdout + result.stderr).strip().splitlines()
+        try:
+            result = subprocess.run(
+                [*command, "--download", mid],
+                env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            output = (result.stdout + result.stderr).strip()
+            if result.returncode:
+                write_log(f"Falló la descarga de '{mid}' (código {result.returncode}):\n{output}")
+        except OSError as exc:
+            output = f"No se pudo iniciar la descarga: {exc}"
+            write_log(output)
+        lines = output.splitlines()
         self.app.call_from_thread(self.finished, lines[-1] if lines else "Sin respuesta.")
 
     def finished(self, message: str) -> None:
@@ -181,19 +192,39 @@ class ModelsScreen(Screen):
 
 
 class TranslateHubApp(App):
+    error: Exception | None = None
+
+    def _handle_exception(self, error: Exception) -> None:
+        self.error = error  # para dejarlo también en el log
+        super()._handle_exception(error)
+
     def on_mount(self) -> None:
         self.push_screen(MenuScreen())
 
 
-def main() -> None:
+def main() -> bool:
+    """Devuelve True si se llegó a desplegar la API."""
     if sys.argv[1:2] == ["--download"]:
         from app.core.model_manager import _cli
 
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8", errors="replace")  # el .exe ignora PYTHONIOENCODING
         sys.exit(_cli(["download", *sys.argv[2:]]))
-    if TranslateHubApp().run() == "deploy":
-        import run  # aquí, y no arriba: activa el modo offline
+    app = TranslateHubApp()
+    choice = app.run()
+    if app.error is not None:
+        raise app.error
+    if choice == "deploy":
+        import run  # noqa: I001  (debe ir primero: activa el modo offline)
+
+        # Si falta un componente, mejor saberlo ahora que en la primera traducción.
+        import sentencepiece  # noqa: F401
+        import torch  # noqa: F401
+        import transformers  # noqa: F401
 
         run.main([])
+        return True
+    return False
 
 
 if __name__ == "__main__":
