@@ -41,6 +41,8 @@ logger = logging.getLogger("translator.manager")
 
 # Se escribe al terminar la descarga: sin él, el modelo se considera NO descargado.
 COMPLETE_MARKER = ".download_complete"
+# Modelos desactivados por el usuario (vive en la carpeta de modelos).
+DISABLED_FILE = "disabled.json"
 
 _MAX_INPUT_TOKENS = 512
 _SPECIAL_TOKENS_MARGIN = 8
@@ -137,14 +139,14 @@ class ModelManager:
         return [
             {"model_id": mid, **info}
             for mid, info in self._catalog.items()
-            if not local_only or self.is_model_downloaded(mid)
+            if not local_only or self.is_model_available(mid)
         ]
 
     def list_pairs(self, local_only: bool = False) -> list[dict]:
         """Agrupa los modelos por par de idiomas para descubrimiento."""
         pairs: dict[tuple[str, str], list[str]] = {}
         for mid, info in self._catalog.items():
-            if local_only and not self.is_model_downloaded(mid):
+            if local_only and not self.is_model_available(mid):
                 continue
             if info["type"] == "pair":
                 pairs.setdefault((info["source_lang"], info["target_lang"]), []).append(mid)
@@ -170,7 +172,7 @@ class ModelManager:
             for mid, info in self._catalog.items()
             if self.model_supports_pair(info, src, tgt)
             and (not tier or info.get("tier") == tier)
-            and (not local_only or self.is_model_downloaded(mid))
+            and (not local_only or self.is_model_available(mid))
         ]
 
     def _by_preference(self, model_ids: list[str]) -> list[str]:
@@ -193,7 +195,7 @@ class ModelManager:
         if not defined:
             raise ModelNotAvailableError(f"No hay modelos definidos para {what}")
         candidates = self._by_preference(
-            [m for m in defined if not local_only or self.is_model_downloaded(m)]
+            [m for m in defined if not local_only or self.is_model_available(m)]
         )
         if not candidates:
             suggestion = self._by_preference(defined)[0]
@@ -234,7 +236,32 @@ class ModelManager:
         has_files = path.is_dir() and any(p.name != ".cache" for p in path.iterdir())
         return "incomplete" if has_files else "missing"
 
-    # ---------------- Descarga (solo desde CLI) ----------------
+    # ---------------- Activar / desactivar / eliminar ----------------
+
+    def disabled_ids(self) -> set[str]:
+        """Se lee del disco cada vez: así un cambio vale también para una API ya en marcha."""
+        try:
+            data = json.loads((self._models_dir / DISABLED_FILE).read_text(encoding="utf-8"))
+            return {str(x) for x in data}
+        except (OSError, ValueError, TypeError):
+            return set()
+
+    def set_enabled(self, model_id: str, enabled: bool) -> None:
+        self.get_model_info(model_id)
+        ids = self.disabled_ids()
+        ids.discard(model_id) if enabled else ids.add(model_id)
+        self._models_dir.mkdir(parents=True, exist_ok=True)
+        (self._models_dir / DISABLED_FILE).write_text(json.dumps(sorted(ids)), encoding="utf-8")
+
+    def is_model_available(self, model_id: str) -> bool:
+        return self.is_model_downloaded(model_id) and model_id not in self.disabled_ids()
+
+    def delete_model(self, model_id: str) -> None:
+        path = self._get_local_path(model_id)
+        if path.exists():
+            shutil.rmtree(path)
+
+    # ---------------- Descarga (CLI y TUI) ----------------
 
     def download_model(self, model_id: str, force: bool = False) -> None:
         info = self.get_model_info(model_id)
@@ -350,6 +377,9 @@ class ModelManager:
 
     def _ensure_model_loaded_locked(self, model_id: str) -> LoadedModel:
         """Asume lock tomado. Nunca descarga: falla si no está local."""
+        if model_id in self.disabled_ids():
+            raise ModelNotAvailableError(f"'{model_id}' está desactivado.")
+
         loaded = self._loaded.get(model_id)
         if loaded is not None:
             self._loaded.move_to_end(model_id)
