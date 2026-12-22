@@ -54,6 +54,8 @@ class ConsoleFormatter(logging.Formatter):
         summary = getattr(record, "console_msg", None)
         text = summary if isinstance(summary, str) else record.getMessage()
         prefix = f"{self.formatTime(record, self.datefmt)} {record.levelname:<7}"
+        if getattr(record, "job", False):  # el estado y el id ya van en el mensaje
+            return f"{self.formatTime(record, self.datefmt)} {text}"
         request_id = getattr(record, "request_id", "-")
         if record.levelno >= logging.WARNING and request_id != "-":
             prefix += f" [{request_id}]"

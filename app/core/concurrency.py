@@ -95,9 +95,20 @@ class RequestQueue:
     # ---------------- Ejecución ----------------
 
     async def run(
-        self, func: Callable[..., Any], /, *args: Any, chars: int = 0, **kwargs: Any
+        self,
+        func: Callable[..., Any],
+        /,
+        *args: Any,
+        chars: int = 0,
+        on_queued: Callable[[int], None] | None = None,
+        on_start: Callable[[float], None] | None = None,
+        **kwargs: Any,
     ) -> Any:
-        """Encola ``func``. ``chars`` es el tamaño del trabajo, solo para estimar esperas."""
+        """Encola ``func``. ``chars`` es el tamaño del trabajo, solo para estimar esperas.
+
+        ``on_queued(delante)`` se llama al entrar en la cola y ``on_start(segundos_esperados)``
+        al llegarle el turno. Una petición rechazada por cola llena no llama a ninguno.
+        """
         if self._pending >= self._max_pending:
             wait = self.estimated_wait_s()
             hint = f" Espera estimada: ~{wait:.0f} s." if wait is not None else ""
@@ -107,11 +118,16 @@ class RequestQueue:
                 retry_after=self.retry_after_s(),
                 estimated_wait_s=wait,
             )
+        ahead, queued_at = self._pending, self._clock()
         self._pending += 1
         self._pending_chars += chars
         try:
+            if on_queued:
+                on_queued(ahead)
             async with self._lock:
                 started = self._clock()
+                if on_start:
+                    on_start(started - queued_at)
                 self._running_chars, self._running_since = chars, started
                 try:
                     result = await run_in_threadpool(func, *args, **kwargs)

@@ -126,16 +126,76 @@ _OP_FIELDS = (
 )
 
 
-def _describe_operation(op: dict[str, Any]) -> str:
+def _describe_operation(op: dict[str, Any], *, preview: bool = True) -> str:
     parts = [f"op={op.get('op', '?')}"]
     for key in _OP_FIELDS:
-        if key in op:
+        if key in op and (preview or key != "text"):
             value = op[key]
             parts.append(f'{key}="{clean(value, 200)}"' if key == "text" else f"{key}={value}")
     return " ".join(parts)
 
 
 _CONSOLE_OPS = {"translate", "translate_batch"}
+
+
+def _job_prefix(state: str) -> str:
+    return f"{state:<10} [{request_id_var.get()}]"
+
+
+def _final_state(status: int) -> str:
+    if status < 400:
+        return "COMPLETED"
+    if status == 499:
+        return "CANCELLED"
+    if status == 503 or status < 500:
+        return "REJECTED"
+    return "FAILED"
+
+
+def _client_ip(request: Request) -> str:
+    client = getattr(request, "client", None)
+    return client.host if client else "-"
+
+
+def _who(request: Request) -> list[str]:
+    """Quién: IP + nombre que declare la aplicación cliente (X-Client-Name) + User-Agent."""
+    headers = getattr(request, "headers", {})
+    return [
+        f"ip={_client_ip(request)}",
+        f'client="{clean(headers.get("x-client-name", "-"), 60)}"',
+        f'ua="{clean(headers.get("user-agent", "-"), 80)}"',
+    ]
+
+
+def _log_received(request: Request, op: dict[str, Any], ahead: int) -> None:
+    summary = [_client_ip(request)]
+    if op.get("pair", "-") != "-":
+        summary.append(op["pair"])
+    if op.get("model") not in (None, "auto"):
+        summary.append(op["model"])
+    if "texts" in op:
+        summary.append(f"{op['texts']} textos")
+    if "chars" in op:
+        summary.append(f"{op['chars']} car")
+    summary.append(f"{ahead} delante")
+    state = _job_prefix("RECEIVED")
+    access_logger.info(
+        " ".join(["RECEIVED", *_who(request), "|", _describe_operation(op, preview=False)])
+        + f" queue_ahead={ahead}",
+        extra={"job": True, "console_msg": f"{state} " + " · ".join(map(str, summary))},
+    )
+
+
+def _log_processing(op: dict[str, Any], waited_s: float, cancel: threading.Event) -> None:
+    if cancel.is_set():  # el cliente se fue mientras esperaba: pasa directo a CANCELLED
+        return
+    access_logger.info(
+        f"PROCESSING {_describe_operation(op, preview=False)} waited_ms={waited_s * 1000:.0f}",
+        extra={
+            "job": True,
+            "console_msg": f"{_job_prefix('PROCESSING')} esperó {waited_s:.1f} s",
+        },
+    )
 
 
 def _console_summary(client: str, op: dict[str, Any], status: int, elapsed_ms: float, error) -> str:
@@ -165,11 +225,8 @@ def _log_request(request: Request, request_id: str, status: int, elapsed_ms: flo
     op = request.state.op
     error = request.state.error
     client = request.client.host if request.client else "-"
-    # Quién: IP + User-Agent + nombre que la propia aplicación cliente declare (X-Client-Name).
     parts = [
-        f"ip={client}",
-        f'client="{clean(request.headers.get("x-client-name", "-"), 60)}"',
-        f'ua="{clean(request.headers.get("user-agent", "-"), 80)}"',
+        *_who(request),
         f"{request.method} {clean(request.url.path, 200)}",
         f"status={status}",
         f"ms={elapsed_ms:.0f}",
@@ -189,10 +246,16 @@ def _log_request(request: Request, request_id: str, status: int, elapsed_ms: flo
         level = logging.WARNING
     # El archivo recibe la línea completa; la consola, un resumen (y nada en los 2xx de
     # health, /models y /pairs).
-    extra: dict[str, Any] = {"console_msg": _console_summary(client, op, status, elapsed_ms, error)}
-    if status < 400 and op.get("op") not in _CONSOLE_OPS:
+    summary = _console_summary(client, op, status, elapsed_ms, error)
+    message = " ".join(parts)
+    extra: dict[str, Any] = {"console_msg": summary}
+    if op.get("op") in _CONSOLE_OPS:
+        state = _final_state(status)
+        message = f"{state} {message}"
+        extra = {"job": True, "console_msg": f"{_job_prefix(state)} {summary}"}
+    elif status < 400:
         extra["console"] = False
-    access_logger.log(level, " ".join(parts), extra=extra)
+    access_logger.log(level, message, extra=extra)
 
 
 class AccessLogMiddleware:
@@ -230,6 +293,9 @@ class AccessLogMiddleware:
         try:
             try:
                 await self.app(scope, receive, send_with_id)
+            except asyncio.CancelledError:
+                status = 499  # se abandonó la petición: no es un fallo del servidor
+                raise
             except Exception as exc:
                 # Error no previsto: se registra con traceback (aún con el id de la petición
                 # activo) y se responde con JSON genérico que incluye el id para citarlo.
@@ -357,7 +423,17 @@ async def _run_job(request: Request, op: dict[str, Any], func, *args, chars: int
     """Encola ``func`` y la abandona si el cliente se va (al llegar su turno o entre lotes)."""
     cancel = threading.Event()
     job = asyncio.ensure_future(
-        _queue(request.app).run(_timed, op, func, *args, chars=chars, cancel=cancel, **kwargs)
+        _queue(request.app).run(
+            _timed,
+            op,
+            func,
+            *args,
+            chars=chars,
+            on_queued=lambda ahead: _log_received(request, op, ahead),
+            on_start=lambda waited: _log_processing(op, waited, cancel),
+            cancel=cancel,
+            **kwargs,
+        )
     )
     # Si nadie llega a leer el resultado (cliente ausente), no debe quedar «excepción sin recoger».
     job.add_done_callback(lambda t: t.cancelled() or t.exception())

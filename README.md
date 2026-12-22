@@ -422,9 +422,12 @@ El servidor atiende las traducciones **de una en una, en orden de llegada**, pen
 Al arrancar con `python run.py` se crea `translator.log` en la raíz del proyecto. Se escribe **en vivo** (cada línea se guarda al instante) y registra **todo el detalle** (IP, `User-Agent`, `X-Client-Name`, tiempos de trabajo y de cola…). La **consola**, en cambio, es un resumen (`TRANSLATOR_CONSOLE_LOG=simple`):
 
 ```text
-09:57:12 INFO    192.168.1.20  translate · 200 · en>es · opus-mt-en-es · 117 car · 1.4 s
-09:58:40 WARNING [4f2a91c0] 192.168.1.20  translate_batch · 499 · 12 textos · es>en · 2300 car · 8.1 s — El cliente cerró la conexión...
+14:02:10 RECEIVED   [a1b2c3d4] 192.168.1.20 · en>es · 5400 car · 1 delante
+14:02:15 PROCESSING [a1b2c3d4] esperó 5.1 s
+14:02:27 COMPLETED  [a1b2c3d4] 192.168.1.20  translate · 200 · en>es · opus-mt-en-es · 5400 car · 17.1 s (cola 5.1 s)
 ```
+
+Cada traducción pasa por `RECEIVED` (entra en la cola), `PROCESSING` (le llega el turno) y un estado final: `COMPLETED`, `FAILED` (error del servidor), `CANCELLED` (el cliente se fue) o `REJECTED` (cola llena o petición inválida). Las rechazadas antes de entrar en la cola solo muestran `REJECTED`. El mismo id une las líneas, también en `translator.log`.
 
 En la consola solo salen las traducciones y cualquier aviso o error (con su id, para buscarlo en el archivo); `GET /`, `/models` y `/pairs` correctos solo van al archivo. La alerta inofensiva de `transformers` sobre `max_new_tokens`/`max_length` está silenciada.
 
