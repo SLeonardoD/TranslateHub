@@ -1,6 +1,6 @@
 [project]
 name = "translatehub"
-version = "1.0.0"  # súbela para publicar un release nuevo
+version = "1.0.1"  # súbela para publicar un release nuevo
 
 [tool.ruff]
 line-length = 100

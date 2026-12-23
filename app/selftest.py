@@ -91,6 +91,13 @@ async def _check_tui() -> None:
 
 def self_test() -> None:
     os.environ["HF_HUB_OFFLINE"] = os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    # Primero y en este orden, igual que Deploy: si numpy se cargara antes, taparía
+    # una DLL que falte en sentencepiece.
+    import sentencepiece  # noqa: F401, I001
+    import torch  # noqa: F401
+    import transformers  # noqa: F401
+
+    print("OK librerías nativas")
     # Componentes que solo se usan al descargar o con NLLB.
     import google.protobuf  # noqa: F401
     import huggingface_hub
